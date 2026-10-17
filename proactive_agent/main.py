@@ -31,6 +31,7 @@ ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="users", description="Ruxsat berilganlar ro'yxati"),
     BotCommand(command="stats", description="Statistika"),
     BotCommand(command="llmtest", description="Gemini ulanishini tekshirish"),
+    BotCommand(command="backup", description="Zaxira nusxa yuklab olish"),
 ]
 
 
