@@ -25,6 +25,8 @@ class NewItem(BaseModel):
     due_time: str | None = Field(default=None, description="HH:MM yoki null")
     repeat: str | None = Field(default=None, description="'daily' (har kuni), 'weekly' (har hafta) yoki null")
     weekday: int | None = Field(default=None, description="weekly uchun hafta kuni: 0=dushanba ... 6=yakshanba")
+    remind_in_minutes: int | None = Field(default=None, description="'N daqiqa/soatdan keyin eslat/yoz' bo'lsa — daqiqada, aks holda null")
+    remind_at: str | None = Field(default=None, description="Aniq vaqtda eslatish: 'YYYY-MM-DD HH:MM' (mahalliy vaqt) yoki null")
 
 
 class Extraction(BaseModel):
@@ -185,6 +187,10 @@ class LLMService:
                 f"Hozir kech ({now_str}). Ertangi kun uchun eslatma: quyidagi ERTANGI rejalar haqida iliq "
                 f"qilib eslat, tayyorgarligini so'ra va omad tila ({name} uchun). 2-3 gap."
             ),
+            "reminder": (
+                f"Foydalanuvchi ({name}) aynan hozir shu haqida eslatishni so'ragan edi (yuqoridagi MA'LUMOT). "
+                "Qisqa, iliq eslatma yoz (1-2 gap). Savol berish shart emas."
+            ),
             "weekly": (
                 f"Hozir hafta oxiri ({now_str}). {name} uchun haftaning qisqa xulosasini yoz: "
                 "nimalar bajarilganini maqta (aniq ayt), nimalar qolganini va kelasi haftadagi muhim "
@@ -239,6 +245,9 @@ class LLMService:
             "bilinmasa null. due_time — HH:MM yoki null.\n"
             "- Takroriy: 'har kuni ...' -> repeat='daily'; 'har dushanba ...' -> repeat='weekly', weekday=0 "
             "(0=dushanba ... 6=yakshanba). Takroriy bo'lmasa repeat=null.\n"
+            "- Vaqtli eslatma: 'N daqiqadan/soatdan keyin yoz / eslat / xabar ber' -> remind_in_minutes=N (daqiqada); "
+            "'ertaga soat 15:00 da eslat' -> remind_at='YYYY-MM-DD 15:00' (mahalliy vaqt). "
+            "title — nimani eslatish kerak (aytilmagan bo'lsa 'Eslatma').\n"
             "- completed_ids: foydalanuvchi bajardim/topshirdim/tugatdim degan ro'yxat id'lari "
             "(yordamchining oldingi savoli kontekstiga qara).\n"
             "- dropped_ids: bekor bo'ldi / endi kerak emas / to'xtatdim degan id'lar.\n"
