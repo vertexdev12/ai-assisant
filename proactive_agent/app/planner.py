@@ -142,10 +142,24 @@ class Planner:
         return [x[3] for x in scored[: (5 if morning else 2)]]
 
     # ---------- Ajratish ----------
-    async def process_message(self, user_id: int, text: str) -> None:
-        """Fon rejimida: xabardan yangi rejalarni ajratadi, bajarilganlarini yopadi."""
+    def _parse_remind(self, ni) -> datetime | None:
+        now = utcnow()
+        if ni.remind_in_minutes and 0 < ni.remind_in_minutes <= 60 * 24 * 60:
+            return now + timedelta(minutes=int(ni.remind_in_minutes))
+        if ni.remind_at:
+            try:
+                local = datetime.strptime(ni.remind_at.strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=self.tz)
+            except ValueError:
+                return None
+            t_utc = local.astimezone(timezone.utc).replace(tzinfo=None)
+            return t_utc if t_utc > now else None
+        return None
+
+    async def process_message(self, user_id: int, text: str) -> list[tuple[str, datetime]]:
+        """Fon rejimida: yangi rejalarni ajratadi, bajarilganlarini yopadi.
+        Yaratilgan vaqtli eslatmalarni qaytaradi: [(nom, remind_at_utc)]."""
         if len(text.strip()) < 4:
-            return
+            return []
         try:
             recent = await self.db.get_recent_messages(user_id, 4)
             last_assistant = next((m.content for m in reversed(recent) if m.role == "assistant"), None)
@@ -160,10 +174,11 @@ class Planner:
             await self.db.set_item_status(user_id, dropped, "dropped")
 
             existing = {i.title.strip().lower() for i in open_items}
-            new = []
+            new, reminders = [], []
             for ni in result.new_items:
                 title = ni.title.strip()[:300]
-                if not title or title.lower() in existing:
+                remind_at = self._parse_remind(ni)
+                if not title or (title.lower() in existing and remind_at is None):
                     continue
                 existing.add(title.lower())
                 due = _parse_date(ni.due)
@@ -175,12 +190,17 @@ class Planner:
                     due = next_occurrence(repeat, weekday, today)
                 new.append({
                     "title": title, "due_date": due, "due_time": _parse_time(ni.due_time),
-                    "repeat": repeat, "repeat_weekday": weekday,
+                    "repeat": repeat, "repeat_weekday": weekday, "remind_at": remind_at,
                 })
+                if remind_at:
+                    reminders.append((title, remind_at))
             await self.db.add_items(user_id, new)
             if new or done or dropped:
-                log.info("User %s: +%d reja, %d bajarildi, %d bekor", user_id, len(new), len(done), len(dropped))
+                log.info("User %s: +%d reja (%d eslatma), %d bajarildi, %d bekor",
+                         user_id, len(new), len(reminders), len(done), len(dropped))
+            return reminders
         except LLMError as e:
             log.warning("Reja ajratilmadi (user=%s): %s", user_id, e)
         except Exception:  # noqa: BLE001
             log.exception("Reja ajratishda kutilmagan xato (user=%s)", user_id)
+        return []
