@@ -14,6 +14,7 @@ from aiogram.types import InlineKeyboardMarkup
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
+from app.access import AccessControl
 from app.config import Settings
 from app.database import Database, User, utcnow
 from app.keyboards import item_keyboard
@@ -26,8 +27,9 @@ log = logging.getLogger(__name__)
 
 class ProactiveScheduler:
     def __init__(self, bot: Bot, db: Database, llm: LLMService, memory: MemoryService,
-                 planner: Planner, s: Settings):
+                 planner: Planner, access: AccessControl, s: Settings):
         self.bot, self.db, self.llm, self.memory, self.planner, self.s = bot, db, llm, memory, planner, s
+        self.access = access
         self.scheduler = AsyncIOScheduler(timezone=planner.tz)
 
     def start(self) -> None:
@@ -50,6 +52,8 @@ class ProactiveScheduler:
         now_local = self.planner.now_local()
         await self.db.roll_recurring(now_local.date())
         for user in await self.db.get_proactive_users():
+            if not self.access.is_allowed(user.id):  # ruxsati olib tashlanganlarga yozmaymiz
+                continue
             try:
                 await self._process(user, now_local)
             except Exception:  # noqa: BLE001 — bitta user butun tsiklni to'xtatmasligi kerak
