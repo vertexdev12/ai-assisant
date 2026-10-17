@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     max_reply_tokens: int = 2048
 
     # Cheklovlar
+    auto_backup: str = "weekly"       # off | daily | weekly — zaxira nusxa adminlarga Telegram orqali yuboriladi
     daily_message_limit: int = 150     # bitta foydalanuvchi uchun kuniga
     max_voice_seconds: int = 180
     max_file_mb: int = 10
