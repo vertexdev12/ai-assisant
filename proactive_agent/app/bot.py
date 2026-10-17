@@ -329,6 +329,14 @@ async def on_access_button(cb: CallbackQuery, bot: Bot, access: AccessControl) -
         pass
 
 
+@router.message(Command("llmtest"))
+async def cmd_llmtest(message: Message, llm: LLMService, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    await message.answer("Gemini ulanishini tekshiryapman…")
+    await message.answer((await llm.diagnose())[:4000])
+
+
 # ---------- Inline tugmalar ----------
 @router.callback_query(F.data.startswith("i:"))
 async def on_item_button(cb: CallbackQuery, db: Database, planner: Planner) -> None:
