@@ -19,8 +19,9 @@ class Settings(BaseSettings):
 
     # Telegram
     bot_token: str
-    admin_ids: str = ""
-    allowed_user_ids: str = ""
+    admin_ids: str = ""            # adminlar (Telegram ID, vergul bilan) — doim ruxsati bor
+    allowed_user_ids: str = ""     # doimiy ruxsat ro'yxati (ixtiyoriy; asosiy usul — /allow buyrug'i)
+    private_mode: bool = True       # True: faqat admin va ruxsat berilganlar; False: hamma
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./data/agent.db"
