@@ -102,6 +102,16 @@ class Completion(Base):
     completed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class AllowedUser(Base):
+    """Admin ruxsat bergan foydalanuvchilar (/allow)."""
+    __tablename__ = "allowed_users"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    added_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Database:
     def __init__(self, url: str):
         self.url = url
@@ -364,3 +374,30 @@ class Database:
         stmt = select(Completion).where(Completion.user_id == user_id, Completion.completed_at >= since)
         async with self.session_factory() as s:
             return list((await s.execute(stmt)).scalars().all())
+
+    # ---------- Ruxsat ro'yxati ----------
+    async def allow_user(self, user_id: int, added_by: int | None, name: str | None = None) -> bool:
+        """True — yangi qo'shildi, False — oldindan bor edi."""
+        async with self.session_factory() as s:
+            existing = await s.get(AllowedUser, user_id)
+            if existing:
+                if name:
+                    existing.name = name
+                    await s.commit()
+                return False
+            s.add(AllowedUser(user_id=user_id, added_by=added_by, name=name))
+            await s.commit()
+            return True
+
+    async def deny_user(self, user_id: int) -> bool:
+        async with self.session_factory() as s:
+            res = await s.execute(delete(AllowedUser).where(AllowedUser.user_id == user_id))
+            await s.commit()
+            return (res.rowcount or 0) > 0
+
+    async def list_allowed(self) -> list[AllowedUser]:
+        async with self.session_factory() as s:
+            return list((await s.execute(select(AllowedUser).order_by(AllowedUser.added_at))).scalars().all())
+
+    async def allowed_ids(self) -> set[int]:
+        return {a.user_id for a in await self.list_allowed()}
