@@ -87,6 +87,7 @@ class Item(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_asked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     snooze_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # UTC; aniq vaqtli eslatma
     ask_count: Mapped[int] = mapped_column(Integer, default=0)
 
 
@@ -124,6 +125,17 @@ class Database:
                 await conn.exec_driver_sql("PRAGMA journal_mode=WAL")
                 await conn.exec_driver_sql("PRAGMA foreign_keys=ON")
             await conn.run_sync(Base.metadata.create_all)
+            await self._migrate(conn)
+
+    async def _migrate(self, conn) -> None:
+        """create_all mavjud jadvalga yangi ustun qo'shmaydi — shuning uchun qo'lda (ma'lumot yo'qolmaydi)."""
+        if self.url.startswith("sqlite"):
+            res = await conn.exec_driver_sql("PRAGMA table_info(items)")
+            cols = {row[1] for row in res.fetchall()}
+            if "remind_at" not in cols:
+                await conn.exec_driver_sql("ALTER TABLE items ADD COLUMN remind_at DATETIME")
+        else:
+            await conn.exec_driver_sql("ALTER TABLE items ADD COLUMN IF NOT EXISTS remind_at TIMESTAMP")
 
     async def close(self) -> None:
         await self.engine.dispose()
@@ -401,3 +413,22 @@ class Database:
 
     async def allowed_ids(self) -> set[int]:
         return {a.user_id for a in await self.list_allowed()}
+
+    # ---------- Aniq vaqtli eslatmalar ----------
+    async def get_due_reminders(self, now: datetime) -> list[Item]:
+        stmt = select(Item).where(
+            Item.status == "open", Item.remind_at.is_not(None), Item.remind_at <= now
+        )
+        async with self.session_factory() as s:
+            return list((await s.execute(stmt)).scalars().all())
+
+    async def finish_reminder(self, item_id: int) -> None:
+        """Eslatma yuborildi. Muddatsiz sof eslatma yopiladi; muddati bor reja ochiq qoladi."""
+        async with self.session_factory() as s:
+            it = await s.get(Item, item_id)
+            if it is None:
+                return
+            it.remind_at = None
+            if it.due_date is None and not it.repeat:
+                it.status = "done"
+            await s.commit()
