@@ -171,10 +171,15 @@ class LLMService:
         tasks = {
             "morning": (
                 f"Hozir ertalab ({now_str}). Foydalanuvchi ({name}) kunini boshlayapti. "
-                "Iliq salom ber va quyidagi rejalar/muddatlarni tabiiy tarzda eslat "
-                "(bugun nima bor, ertaga nima bor, muddati o'tganlari bajarildimi — so'ra). "
-                "Reja yo'q bo'lsa, xulosadagi mavzulardan birini eslab, kuniga ko'tarinki kayfiyat tila. "
-                "2-4 gap, oxirida bitta oddiy savol."
+                "Iliq salom ber. Agar MA'LUMOT ichida OB-HAVO bo'lsa, undan qisqa xulosa va AMALIY maslahat ber: "
+                "nima kiyish (sovuq bo'lsa qalin kiyinishni; kun davomida harorat farqi katta bo'lsa qatlamli "
+                "kiyinishni; issiq bo'lsa yengil kiyim, ko'proq suv va quyoshdan himoya), yomg'ir yoki qor bo'lsa "
+                "soyabon va erta yo'lga chiqish, kuchli shamolda ehtiyot bo'lish, havo sifati yomon bo'lsa niqob "
+                "taqish va ochiq havoda kamroq bo'lish. Faqat berilgan ma'lumotdan foydalan, raqamlarni o'zgartirma "
+                "va hech narsa to'qima. OB-HAVO bo'lmasa, ob-havo haqida gapirma. "
+                "So'ng bugungi/ertangi rejalarni eslat (muddati o'tganlari bajarildimi — so'ra); reja yo'q bo'lsa, "
+                "xulosadagi mavzulardan birini eslab, kuniga ko'tarinki kayfiyat tila. "
+                "3-5 gap, ro'yxatsiz, oxirida bitta oddiy savol."
             ),
             "followup": (
                 f"Hozir {now_str}. Oxirgi suhbatdan beri bir necha soat o'tdi. Foydalanuvchi ({name}) "
