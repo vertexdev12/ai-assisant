@@ -4,7 +4,7 @@ import io
 import logging
 import re
 from collections import defaultdict
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.enums import ChatAction
@@ -195,7 +195,13 @@ async def cmd_plans(message: Message, db: Database, planner: Planner) -> None:
         await message.answer("Hozircha ochiq rejalar yo'q. Menga ayt — o'zim eslab qolaman 🙂")
         return
     today = planner.today()
-    lines = [f"{i.id}. {i.title} — {planner.format_due(i, today)}" for i in items]
+    def _remind(i) -> str:
+        if not i.remind_at:
+            return ""
+        local = i.remind_at.replace(tzinfo=timezone.utc).astimezone(planner.tz)
+        return f"  ⏰ {local:%d.%m %H:%M}"
+
+    lines = [f"{i.id}. {i.title} — {planner.format_due(i, today)}{_remind(i)}" for i in items]
     await message.answer("📋 Ochiq rejalaring:\n" + "\n".join(lines) + "\n\nBajarilganini belgilash: /done <raqam>")
 
 
@@ -377,6 +383,19 @@ async def on_item_button(cb: CallbackQuery, db: Database, planner: Planner) -> N
 
 
 # ---------- Asosiy suhbat ----------
+async def _extract_and_confirm(message: Message, user_id: int, text: str, planner: Planner) -> None:
+    reminders = await planner.process_message(user_id, text)
+    for title, when_utc in reminders:
+        local = when_utc.replace(tzinfo=timezone.utc).astimezone(planner.tz)
+        mins = max(1, int((when_utc - utcnow()).total_seconds() // 60))
+        when = local.strftime("%H:%M") if mins < 24 * 60 else local.strftime("%d.%m %H:%M")
+        rel = f" ({mins} daqiqadan keyin)" if mins < 120 else ""
+        try:
+            await message.answer(f"⏰ Eslatma o'rnatildi: «{title}» — {when} da{rel}")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 async def handle_user_text(
     message: Message, text: str, user, bot: Bot, db: Database, llm: LLMService,
     memory: MemoryService, planner: Planner,
@@ -385,7 +404,7 @@ async def handle_user_text(
 
     async with _user_locks[user.id]:
         await db.add_message(user.id, "user", text)
-        spawn(planner.process_message(user.id, text))  # rejalarni ajratish — fon rejimida
+        spawn(_extract_and_confirm(message, user.id, text, planner))  # rejalarni ajratish — fon rejimida
 
         typing = asyncio.create_task(_typing_loop(bot, message.chat.id))
         try:
