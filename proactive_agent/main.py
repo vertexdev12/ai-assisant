@@ -3,8 +3,9 @@ import logging
 import os
 
 from aiogram import Bot, Dispatcher
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, BotCommandScopeChat
 
+from app.access import AccessControl
 from app.bot import router
 from app.config import settings
 from app.database import Database
@@ -24,6 +25,13 @@ COMMANDS = [
     BotCommand(command="myid", description="Telegram ID'im"),
 ]
 
+ADMIN_COMMANDS = COMMANDS + [
+    BotCommand(command="allow", description="Foydalanuvchiga ruxsat berish"),
+    BotCommand(command="deny", description="Ruxsatni olib tashlash"),
+    BotCommand(command="users", description="Ruxsat berilganlar ro'yxati"),
+    BotCommand(command="stats", description="Statistika"),
+]
+
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,15 +43,25 @@ async def main() -> None:
     llm = LLMService(settings)
     await llm.ping()  # faqat ogohlantirish chiqaradi
 
+    access = AccessControl(db, settings)
+    await access.refresh()
+    if settings.private_mode and not settings.admin_set:
+        logging.warning("PRIVATE_MODE yoqilgan, lekin ADMIN_IDS bo'sh — hech kim botdan foydalana olmaydi!")
+
     memory = MemoryService(db, llm, settings)
     planner = Planner(db, llm, settings)
     bot = Bot(settings.bot_token)
     await bot.set_my_commands(COMMANDS)
+    for admin_id in settings.admin_set:
+        try:
+            await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=admin_id))
+        except Exception as e:  # noqa: BLE001
+            logging.warning("Admin (%s) menyusini o'rnatib bo'lmadi: %s", admin_id, e)
 
-    dp = Dispatcher(db=db, llm=llm, memory=memory, planner=planner)
+    dp = Dispatcher(db=db, llm=llm, memory=memory, planner=planner, access=access)
     dp.include_router(router)
 
-    scheduler = ProactiveScheduler(bot, db, llm, memory, planner, settings)
+    scheduler = ProactiveScheduler(bot, db, llm, memory, planner, access, settings)
     scheduler.start()
 
     try:
