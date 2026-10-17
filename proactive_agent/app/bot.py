@@ -10,9 +10,10 @@ from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from app.access import AccessControl
+from app.backup import MAX_TELEGRAM_BYTES, make_backup_file
 from app.config import settings
 from app.database import Database, utcnow
 from app.keyboards import strip_item_rows
@@ -333,6 +334,20 @@ async def on_access_button(cb: CallbackQuery, bot: Bot, access: AccessControl) -
         await cb.message.edit_text(f"{cb.message.text}\n\n{verdict} — {cb.from_user.first_name}", reply_markup=None)
     except TelegramBadRequest:
         pass
+
+
+@router.message(Command("backup"))
+async def cmd_backup(message: Message, db: Database, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    name, raw = await make_backup_file(db)
+    if len(raw) > MAX_TELEGRAM_BYTES:
+        await message.answer("Zaxira Telegram limiti (50 MB) dan katta. Railway Postgres'dan to'g'ridan-to'g'ri nusxa oling.")
+        return
+    await message.answer_document(
+        BufferedInputFile(raw, filename=name),
+        caption=f"💾 Zaxira nusxa ({len(raw) // 1024} KB)\nTiklash: python restore.py {name}",
+    )
 
 
 @router.message(Command("llmtest"))
