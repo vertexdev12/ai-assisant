@@ -16,7 +16,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.access import AccessControl
 from app.config import Settings
-from app.database import Database, User, utcnow
+from app.database import Database, Item, User, utcnow
 from app.keyboards import item_keyboard
 from app.llm_service import LLMError, LLMService
 from app.memory_service import MemoryService
@@ -41,8 +41,16 @@ class ProactiveScheduler:
             coalesce=True,
             misfire_grace_time=60,
         )
+        self.scheduler.add_job(
+            self.reminder_tick,
+            IntervalTrigger(seconds=60),
+            id="reminder_tick",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
         self.scheduler.start()
-        log.info("Scheduler ishga tushdi (har %d daqiqada)", self.s.tick_minutes)
+        log.info("Scheduler ishga tushdi (tick: %d daqiqa, eslatmalar: har 1 daqiqada)", self.s.tick_minutes)
 
     def shutdown(self) -> None:
         if self.scheduler.running:
@@ -59,6 +67,32 @@ class ProactiveScheduler:
             except Exception:  # noqa: BLE001 — bitta user butun tsiklni to'xtatmasligi kerak
                 log.exception("Proactive: kutilmagan xato (user=%s)", user.id)
             await asyncio.sleep(1.0)  # Telegram flood limitidan saqlanish
+
+    async def reminder_tick(self) -> None:
+        """Foydalanuvchi so'ragan aniq vaqtli eslatmalar (jim soatlarga qaramaydi — o'zi so'ragan)."""
+        for it in await self.db.get_due_reminders(utcnow()):
+            try:
+                await self._send_reminder(it)
+            except Exception:  # noqa: BLE001
+                log.exception("Eslatma yuborishda xato (item=%s)", it.id)
+
+    async def _send_reminder(self, it: Item) -> None:
+        user = await self.db.get_user(it.user_id)
+        if user is None or user.is_blocked or not self.access.is_allowed(user.id):
+            await self.db.finish_reminder(it.id)
+            return
+        text = f"⏰ Eslatma: {it.title}"  # LLM ishlamasa ham eslatma yetib boradi
+        try:
+            context = await self.memory.build_context(user.id)
+            text = await self.llm.proactive_message(
+                user.first_name, context, "reminder", it.title, self.planner.now_str()
+            )
+        except LLMError as e:
+            log.warning("Eslatma matni LLM'siz yuboriladi (user=%s): %s", user.id, e)
+        keeps_open = it.due_date is not None or it.repeat is not None
+        if await self._deliver(user, text, item_keyboard([it]) if keeps_open else None):
+            await self.db.add_message(user.id, "assistant", text)
+            await self.db.finish_reminder(it.id)
 
     @staticmethod
     def _in_window(now_min: int, start_min: int, hours: int) -> bool:
