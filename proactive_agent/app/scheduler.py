@@ -10,11 +10,13 @@ from datetime import date, datetime, timedelta
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from app.access import AccessControl
+from app.backup import MAX_TELEGRAM_BYTES, make_backup_file
 from app.config import Settings
 from app.database import Database, Item, User, utcnow
 from app.keyboards import item_keyboard
@@ -49,6 +51,11 @@ class ProactiveScheduler:
             coalesce=True,
             misfire_grace_time=60,
         )
+        mode = self.s.auto_backup.strip().lower()
+        if mode in ("daily", "weekly"):
+            trigger = (CronTrigger(hour=4, minute=0) if mode == "daily"
+                       else CronTrigger(day_of_week="sun", hour=4, minute=0))
+            self.scheduler.add_job(self.backup_job, trigger, id="auto_backup", max_instances=1, misfire_grace_time=3600)
         self.scheduler.start()
         log.info("Scheduler ishga tushdi (tick: %d daqiqa, eslatmalar: har 1 daqiqada)", self.s.tick_minutes)
 
@@ -67,6 +74,21 @@ class ProactiveScheduler:
             except Exception:  # noqa: BLE001 — bitta user butun tsiklni to'xtatmasligi kerak
                 log.exception("Proactive: kutilmagan xato (user=%s)", user.id)
             await asyncio.sleep(1.0)  # Telegram flood limitidan saqlanish
+
+    async def backup_job(self) -> None:
+        """Avtomatik zaxira nusxa: adminlarga Telegram orqali (fayl sifatida)."""
+        name, raw = await make_backup_file(self.db)
+        if len(raw) > MAX_TELEGRAM_BYTES:
+            log.warning("Zaxira Telegram limitidan katta (%d bayt) — yuborilmadi", len(raw))
+            return
+        for admin_id in self.s.admin_set:
+            try:
+                await self.bot.send_document(
+                    admin_id, BufferedInputFile(raw, filename=name),
+                    caption=f"💾 Avtomatik zaxira ({len(raw) // 1024} KB)",
+                )
+            except TelegramAPIError as e:
+                log.warning("Zaxirani adminga (%s) yuborib bo'lmadi: %s", admin_id, e)
 
     async def reminder_tick(self) -> None:
         """Foydalanuvchi so'ragan aniq vaqtli eslatmalar (jim soatlarga qaramaydi — o'zi so'ragan)."""
