@@ -47,6 +47,8 @@ def _to_contents(messages: list[dict]) -> tuple[str, list[types.Content]]:
             turns.append([role, m["content"]])
     if not turns or turns[0][0] == "model":
         turns.insert(0, ["user", "(suhbat davomi)"])
+    if turns[-1][0] == "model":  # Gemini 3.6+ oxirgi 'model' navbatini (prefill) rad etadi
+        turns.append(["user", "(davom et)"])
     return system, [types.Content(role=r, parts=[types.Part(text=t)]) for r, t in turns]
 
 
@@ -67,6 +69,30 @@ class LLMService:
             log.warning("Gemini modelini tekshirib bo'lmadi (%s): %s", self.s.gemini_model, e)
             return False
 
+    async def diagnose(self) -> str:
+        """Admin uchun: kalit qaysi modellarni ko'ra oladi va test so'rov natijasi (aniq xato matni bilan)."""
+        lines = [f"Sozlangan model: {self.s.gemini_model}"]
+        try:
+            names = []
+            pager = await self.client.aio.models.list()
+            async for m in pager:
+                acts = getattr(m, "supported_actions", None) or []
+                if "generateContent" in acts and "gemini" in (m.name or ""):
+                    names.append(m.name.replace("models/", ""))
+            lines.append("Kalitingiz ko'ra oladigan modellar: " + (", ".join(sorted(names)[:30]) or "(ro'yxat bo'sh)"))
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"Modellar ro'yxatini olib bo'lmadi: {type(e).__name__}: {str(e)[:300]}")
+        try:
+            resp = await self.client.aio.models.generate_content(
+                model=self.s.gemini_model,
+                contents="Faqat 'ok' deb javob ber.",
+                config=types.GenerateContentConfig(max_output_tokens=300),
+            )
+            lines.append(f"Test so'rov: ✅ javob: {(resp.text or '(bo`sh)')[:80]}")
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"Test so'rov: ❌ {type(e).__name__}: {str(e)[:500]}")
+        return "\n".join(lines)
+
     async def _throttle(self) -> None:
         """Bepul tarifning daqiqalik limitiga urilmaslik uchun so'rovlar orasida pauza."""
         async with self._rl_lock:
@@ -79,13 +105,17 @@ class LLMService:
                    temperature: float, max_tokens: int, schema=None):
         if messages is not None:
             system, contents = _to_contents(messages)
+        # Gemini 3.6+ da temperature/top_p/top_k eskirgan (kelajakda 400 xato) — yubormaymiz.
+        # "thinking" tokenlari ham max_output_tokens ichida hisoblanadi, shuning uchun pastki chegara bor.
         cfg: dict = {
             "system_instruction": system or None,
-            "temperature": temperature,
-            "max_output_tokens": max_tokens,
+            "max_output_tokens": max(max_tokens, 1500),
         }
-        if self.s.gemini_thinking_budget is not None:
-            cfg["thinking_config"] = types.ThinkingConfig(thinking_budget=self.s.gemini_thinking_budget)
+        if self.s.gemini_thinking_level:
+            try:
+                cfg["thinking_config"] = types.ThinkingConfig(thinking_level=self.s.gemini_thinking_level)
+            except Exception as e:  # noqa: BLE001
+                log.warning("thinking_level o'rnatilmadi (%s): %s", self.s.gemini_thinking_level, e)
         if schema is not None:
             cfg["response_mime_type"] = "application/json"
             cfg["response_schema"] = schema
