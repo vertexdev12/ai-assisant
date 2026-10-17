@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     weather_lat: float = 41.2995
     weather_lon: float = 69.2401
     auto_backup: str = "weekly"       # off | daily | weekly — zaxira nusxa adminlarga Telegram orqali yuboriladi
-    daily_message_limit: int = 150     # bitta foydalanuvchi uchun kuniga
+    daily_message_limit: int = 1000     # bitta foydalanuvchi uchun kuniga
     max_voice_seconds: int = 180
     max_file_mb: int = 10
 
