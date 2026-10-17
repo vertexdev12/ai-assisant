@@ -13,9 +13,11 @@ from app.llm_service import LLMService
 from app.memory_service import MemoryService
 from app.planner import Planner
 from app.scheduler import ProactiveScheduler
+from app.weather import WeatherService
 
 COMMANDS = [
     BotCommand(command="plans", description="Eslab qolingan rejalarim"),
+    BotCommand(command="weather", description="Bugungi ob-havo"),
     BotCommand(command="done", description="Rejani bajarildi deb belgilash"),
     BotCommand(command="time", description="Ertalabki xabar vaqti"),
     BotCommand(command="quiet", description="Jim soatlar"),
@@ -32,6 +34,7 @@ ADMIN_COMMANDS = COMMANDS + [
     BotCommand(command="stats", description="Statistika"),
     BotCommand(command="llmtest", description="Gemini ulanishini tekshirish"),
     BotCommand(command="backup", description="Zaxira nusxa yuklab olish"),
+    BotCommand(command="morningtest", description="Ertalabki xabarni hoziroq sinash"),
 ]
 
 
@@ -52,6 +55,7 @@ async def main() -> None:
 
     memory = MemoryService(db, llm, settings)
     planner = Planner(db, llm, settings)
+    weather = WeatherService(settings)
     bot = Bot(settings.bot_token)
     await bot.set_my_commands(COMMANDS)
     for admin_id in settings.admin_set:
@@ -60,10 +64,11 @@ async def main() -> None:
         except Exception as e:  # noqa: BLE001
             logging.warning("Admin (%s) menyusini o'rnatib bo'lmadi: %s", admin_id, e)
 
-    dp = Dispatcher(db=db, llm=llm, memory=memory, planner=planner, access=access)
+    dp = Dispatcher(db=db, llm=llm, memory=memory, planner=planner, access=access, weather=weather)
     dp.include_router(router)
 
-    scheduler = ProactiveScheduler(bot, db, llm, memory, planner, access, settings)
+    scheduler = ProactiveScheduler(bot, db, llm, memory, planner, access, weather, settings)
+    dp["scheduler"] = scheduler
     scheduler.start()
 
     try:
