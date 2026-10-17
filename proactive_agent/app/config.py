@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     max_reply_tokens: int = 2048
 
     # Cheklovlar
+    weather_enabled: bool = True
+    weather_city: str = "Toshkent"
+    weather_lat: float = 41.2995
+    weather_lon: float = 69.2401
     auto_backup: str = "weekly"       # off | daily | weekly — zaxira nusxa adminlarga Telegram orqali yuboriladi
     daily_message_limit: int = 150     # bitta foydalanuvchi uchun kuniga
     max_voice_seconds: int = 180
