@@ -23,15 +23,17 @@ from app.keyboards import item_keyboard
 from app.llm_service import LLMError, LLMService
 from app.memory_service import MemoryService
 from app.planner import Planner
+from app.weather import WeatherService
 
 log = logging.getLogger(__name__)
 
 
 class ProactiveScheduler:
     def __init__(self, bot: Bot, db: Database, llm: LLMService, memory: MemoryService,
-                 planner: Planner, access: AccessControl, s: Settings):
+                 planner: Planner, access: AccessControl, weather: WeatherService, s: Settings):
         self.bot, self.db, self.llm, self.memory, self.planner, self.s = bot, db, llm, memory, planner, s
         self.access = access
+        self.weather = weather
         self.scheduler = AsyncIOScheduler(timezone=planner.tz)
 
     def start(self) -> None:
@@ -169,9 +171,10 @@ class ProactiveScheduler:
         up_txt = self.planner.describe_items(upcoming) or "- (yo'q)"
         return f"BAJARILGANLAR (so'nggi 7 kun):\n{done_txt}\n\nOCHIQ VA KELASI 7 KUNDAGI REJALAR:\n{up_txt}"
 
-    async def _send(self, user: User, kind: str, today: date) -> None:
+    async def _send(self, user: User, kind: str, today: date, test: bool = False) -> None:
+        """test=True: yuboradi, lekin jadval/hisoblagichlarga tegmaydi (admin sinovi uchun)."""
         context = await self.memory.build_context(user.id)
-        if len(context) <= 1:
+        if len(context) <= 1 and not test:
             # Hali hech qanday suhbat yo'q — yozadigan narsa yo'q
             if kind == "followup":
                 await self.planner.reschedule(user.id)
@@ -193,6 +196,12 @@ class ProactiveScheduler:
         else:  # weekly
             info = await self._weekly_text(user, items, today)
 
+        if kind == "morning":
+            forecast = await self.weather.get_summary()
+            if forecast:
+                plans = info or "(muddatli reja yo'q)"
+                info = f"BUGUNGI REJALAR:\n{plans}\n\nOB-HAVO ({self.s.weather_city}):\n{forecast}"
+
         try:
             text = await self.llm.proactive_message(
                 user.first_name, context, kind, info, self.planner.now_str()
@@ -203,6 +212,8 @@ class ProactiveScheduler:
 
         markup = item_keyboard(focus) if kind != "weekly" else None
         if not await self._deliver(user, text, markup):
+            return
+        if test:
             return
 
         await self.db.add_message(user.id, "assistant", text)
