@@ -8,10 +8,11 @@ from datetime import timedelta
 
 from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.enums import ChatAction
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, Message
 
+from app.access import AccessControl
 from app.config import settings
 from app.database import Database, utcnow
 from app.keyboards import strip_item_rows
@@ -35,17 +36,22 @@ def spawn(coro) -> None:
 # ---------- Kirish nazorati (yopiq rejim) ----------
 class AccessMiddleware(BaseMiddleware):
     async def __call__(self, handler, event, data):
-        allowed = settings.allowed_set
+        access: AccessControl = data["access"]
         user = getattr(event, "from_user", None)
-        if allowed and user and user.id not in allowed and user.id not in settings.admin_set:
-            if isinstance(event, Message):
-                if (event.text or "").startswith("/myid"):
-                    return await handler(event, data)
-                await event.answer("Bu bot yopiq (private). Kirish uchun /myid yozib, ID'ingizni bot egasiga yuboring.")
-            elif isinstance(event, CallbackQuery):
-                await event.answer("Ruxsat yo'q", show_alert=True)
-            return None
-        return await handler(event, data)
+        if user is None or access.is_allowed(user.id):
+            return await handler(event, data)
+        if isinstance(event, Message):
+            if (event.text or "").startswith("/myid"):
+                return await handler(event, data)
+            sent = await access.request_access(data["bot"], user)
+            await event.answer(
+                "Bu bot yopiq (private). "
+                + ("So'rovingiz adminga yuborildi, ruxsat berilsa xabar beraman ✅"
+                   if sent else "Kirish uchun /myid yozib, ID'ingizni adminga yuboring.")
+            )
+        elif isinstance(event, CallbackQuery):
+            await event.answer("Ruxsat yo'q", show_alert=True)
+        return None
 
 
 router.message.outer_middleware(AccessMiddleware())
@@ -215,6 +221,112 @@ async def cmd_stats(message: Message, db: Database, llm: LLMService) -> None:
         f"Gemini (ishga tushgandan beri): {llm.stats['calls']} so'rov, "
         f"{llm.stats['rate_limited']} marta 429, {llm.stats['errors']} xato"
     )
+
+
+# ---------- Admin: ruxsat boshqaruvi ----------
+async def _notify_user(bot: Bot, uid: int, text: str) -> bool:
+    try:
+        await bot.send_message(uid, text)
+        return True
+    except TelegramAPIError:
+        return False  # foydalanuvchi hali botni ochmagan bo'lishi mumkin
+
+
+def _parse_id(args: str | None) -> tuple[int | None, str | None]:
+    parts = (args or "").split(maxsplit=1)
+    if not parts or not parts[0].lstrip("-").isdigit():
+        return None, None
+    return int(parts[0]), (parts[1].strip()[:100] if len(parts) > 1 else None)
+
+
+@router.message(Command("allow"))
+async def cmd_allow(message: Message, command: CommandObject, bot: Bot, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    uid, name = _parse_id(command.args)
+    if uid is None:
+        await message.answer("Foydalanish: /allow <ID> [ism]\nMasalan: /allow 123456789 Aziz\n"
+                             "ID ni foydalanuvchi botga /myid yozib bilib oladi.")
+        return
+    new = await access.allow(uid, message.from_user.id, name)
+    if not new:
+        await message.answer(f"{uid} allaqachon ruxsatlar ro'yxatida.")
+        return
+    sent = await _notify_user(bot, uid, "Sizga botdan foydalanishga ruxsat berildi 🎉 /start ni bosing.")
+    await message.answer(
+        f"✅ {uid} ga ruxsat berildi."
+        + ("" if sent else "\nUnga xabar yuborib bo'lmadi — o'zi botni ochib /start bosishi kerak.")
+    )
+
+
+@router.message(Command("deny"))
+async def cmd_deny(message: Message, command: CommandObject, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    uid, _ = _parse_id(command.args)
+    if uid is None:
+        await message.answer("Foydalanish: /deny <ID>")
+        return
+    if access.is_admin(uid):
+        await message.answer("Adminning ruxsatini olib bo'lmaydi (ADMIN_IDS dan o'chiring).")
+        return
+    removed = await access.deny(uid)
+    text = (f"🚫 {uid} ning ruxsati olib tashlandi. Bot unga endi javob bermaydi va o'zi ham yozmaydi."
+            if removed else "Bu ID /allow bilan qo'shilganlar ro'yxatida yo'q.")
+    if uid in settings.allowed_set:
+        text += "\n⚠️ U .env dagi ALLOWED_USER_IDS ro'yxatida ham — u yerdan o'chirmasangiz, ruxsat qoladi."
+    await message.answer(text)
+
+
+@router.message(Command("users"))
+async def cmd_users(message: Message, db: Database, access: AccessControl) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+
+    async def line(icon: str, uid: int, name: str | None) -> str:
+        user = await db.get_user(uid)
+        label = name or (user.first_name if user and user.first_name else "—")
+        if user is None:
+            seen = "hali /start bosmagan"
+        else:
+            days = (utcnow() - user.last_active_at).days
+            seen = "bugun faol" if days == 0 else f"{days} kun oldin faol"
+        return f"{icon} {uid} — {label} ({seen})"
+
+    lines = [await line("👑", uid, None) for uid in sorted(settings.admin_set)]
+    lines += [await line("📄", uid, None) for uid in sorted(settings.allowed_set - settings.admin_set)]
+    for a in await db.list_allowed():
+        lines.append(await line("✅", a.user_id, a.name))
+    mode = "yopiq (private)" if settings.private_mode else "ochiq (hamma kira oladi)"
+    await message.answer(
+        f"👥 Ruxsatlar — rejim: {mode}\n" + ("\n".join(lines) or "Ro'yxat bo'sh")
+        + "\n\n/allow <ID> — ruxsat berish\n/deny <ID> — olib tashlash"
+    )
+
+
+@router.callback_query(F.data.startswith("a:"))
+async def on_access_button(cb: CallbackQuery, bot: Bot, access: AccessControl) -> None:
+    if not access.is_admin(cb.from_user.id):
+        await cb.answer("Faqat admin uchun", show_alert=True)
+        return
+    try:
+        _, action, sid = cb.data.split(":")
+        uid = int(sid)
+    except ValueError:
+        await cb.answer()
+        return
+    if action == "ok":
+        await access.allow(uid, cb.from_user.id)
+        sent = await _notify_user(bot, uid, "Sizga botdan foydalanishga ruxsat berildi 🎉 /start ni bosing.")
+        await cb.answer("Ruxsat berildi ✅")
+        verdict = "✅ Ruxsat berildi" + ("" if sent else " (foydalanuvchiga xabar yuborib bo'lmadi)")
+    else:
+        await cb.answer("Rad etildi")
+        verdict = "❌ Rad etildi"
+    try:
+        await cb.message.edit_text(f"{cb.message.text}\n\n{verdict} — {cb.from_user.first_name}", reply_markup=None)
+    except TelegramBadRequest:
+        pass
 
 
 # ---------- Inline tugmalar ----------
