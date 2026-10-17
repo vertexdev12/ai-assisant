@@ -20,6 +20,7 @@ from app.keyboards import strip_item_rows
 from app.llm_service import LLMError, LLMService
 from app.memory_service import MemoryService
 from app.planner import Planner
+from app.weather import WeatherService
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -348,6 +349,25 @@ async def cmd_backup(message: Message, db: Database, access: AccessControl) -> N
         BufferedInputFile(raw, filename=name),
         caption=f"💾 Zaxira nusxa ({len(raw) // 1024} KB)\nTiklash: python restore.py {name}",
     )
+
+
+@router.message(Command("weather"))
+async def cmd_weather(message: Message, weather: WeatherService) -> None:
+    text = await weather.get_summary()
+    if not text:
+        await message.answer("Hozir ob-havo ma'lumotini ola olmadim 😔 Birozdan keyin qayta urinib ko'r.")
+        return
+    await message.answer(f"🌤 {settings.weather_city} ob-havosi\n{text}")
+
+
+@router.message(Command("morningtest"))
+async def cmd_morningtest(message: Message, db: Database, planner: Planner, access: AccessControl, scheduler) -> None:
+    if not access.is_admin(message.from_user.id):
+        return
+    u = message.from_user
+    user = await db.upsert_user(u.id, u.username, u.first_name)
+    await message.answer("Ertalabki xabar sinovi (haqiqiy jadvalga ta'sir qilmaydi)…")
+    await scheduler._send(user, "morning", planner.today(), test=True)
 
 
 @router.message(Command("llmtest"))
