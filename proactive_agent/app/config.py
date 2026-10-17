@@ -28,12 +28,12 @@ class Settings(BaseSettings):
 
     # Gemini
     gemini_api_key: str
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_thinking_budget: int | None = 0
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_thinking_level: str = ""    # bo'sh = model standarti. Kerak bo'lsa: minimal | low | medium | high
     gemini_timeout: int = 60
     gemini_min_interval: float = 2.0   # ketma-ket so'rovlar orasidagi minimal pauza (soniya)
     llm_concurrency: int = 3
-    max_reply_tokens: int = 1024
+    max_reply_tokens: int = 2048
 
     # Cheklovlar
     daily_message_limit: int = 150     # bitta foydalanuvchi uchun kuniga
